@@ -1,0 +1,296 @@
+<div class="chat-page">
+  <!-- ═══ PREMIUM HEADER ═══ -->
+  <div class="chat-header">
+    <div class="header-inner">
+      <button class="back-btn" (click)="goBack()">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M19 12H5M12 19l-7-7 7-7" />
+        </svg>
+      </button>
+
+      <div class="header-info">
+        <div class="avatar-wrap">
+          <div class="header-avatar" [class.ai-avatar]="aiEnabled()">
+            {{ aiEnabled() ? '🤖' : ownerInitial() }}
+          </div>
+          <span class="online-dot" [class.ai-dot]="aiEnabled()"></span>
+        </div>
+        <div class="header-text">
+          <h2>{{ aiEnabled() ? 'Krishi AI' : ownerName() }}</h2>
+          <p>{{ subtitle() }}
+            <span class="ai-live-badge" *ngIf="aiEnabled()">
+              <span class="pulse-ring"></span>LIVE
+            </span>
+          </p>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <!-- Auto-speak toggle -->
+        <button class="ctrl-btn" *ngIf="ttsSupported()" [class.active]="autoSpeak()" (click)="toggleAutoSpeak()"
+          title="Auto-speak AI responses">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+            <path *ngIf="autoSpeak()" d="M19.07 4.93a10 10 0 010 14.14M15.54 8.46a5 5 0 010 7.07" />
+          </svg>
+        </button>
+
+        <!-- AI toggle -->
+        <button class="ai-mode-btn" [class.active]="aiEnabled()" (click)="toggleAi()">
+          <div class="ai-shimmer" *ngIf="aiEnabled()"></div>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3" />
+            <path
+              d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
+          </svg>
+          <span>{{ aiEnabled() ? 'AI On' : 'AI Off' }}</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ VOICE LISTENING OVERLAY ═══ -->
+  <div class="voice-overlay" *ngIf="isListening()" (click)="stopListening()">
+    <div class="voice-modal" (click)="$event.stopPropagation()">
+      <div class="voice-rings">
+        <div class="ring ring-1" [style.transform]="'scale(' + (1 + voiceLevel() * 0.6) + ')'"></div>
+        <div class="ring ring-2" [style.transform]="'scale(' + (1 + voiceLevel() * 0.4) + ')'"></div>
+        <div class="ring ring-3" [style.transform]="'scale(' + (1 + voiceLevel() * 0.2) + ')'"></div>
+        <div class="mic-center">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"
+            stroke-linecap="round">
+            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+            <line x1="12" y1="19" x2="12" y2="23" />
+          </svg>
+        </div>
+      </div>
+
+      <canvas class="wave-canvas" #waveCanvas></canvas>
+
+      <div class="voice-transcript">
+        <p *ngIf="voiceTranscript()">{{ voiceTranscript() }}</p>
+        <p *ngIf="!voiceTranscript()" class="listening-text">Listening... speak now</p>
+      </div>
+
+      <button class="stop-voice-btn" (click)="stopListening()">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+          <rect x="6" y="6" width="12" height="12" rx="2" />
+        </svg>
+        Tap to stop
+      </button>
+    </div>
+  </div>
+
+  <!-- ═══ SPEAKING INDICATOR ═══ -->
+  <div class="speaking-bar" *ngIf="isSpeaking()">
+    <div class="speaking-inner">
+      <div class="speaking-waves">
+        <span></span><span></span><span></span><span></span><span></span>
+      </div>
+      <span>AI is speaking...</span>
+      <button class="stop-speak-btn" (click)="stopSpeaking()">Stop</button>
+    </div>
+  </div>
+
+  <!-- ═══ MAIN CHAT AREA ═══ -->
+  <div class="chat-body">
+    <div class="chat-container">
+
+      <!-- Equipment Card -->
+      @if (equipment()) {
+      <div class="eq-card">
+        <div class="eq-card-icon" [style.background]="getGradient(equipment()!.type)">
+          {{ getTypeIcon(equipment()!.type) }}
+        </div>
+        <div class="eq-card-info">
+          <span class="eq-card-name">{{ equipment()!.name }}</span>
+          <span class="eq-card-meta">
+            <span class="eq-tag">{{ equipment()!.type }}</span>
+            {{ equipment()!.location }}, {{ equipment()!.district }}
+          </span>
+        </div>
+        <div class="eq-card-price">
+          <span class="price-num">₹{{ equipment()!.hourlyRate }}</span>
+          <span class="price-unit">/hr</span>
+        </div>
+        <a [routerLink]="['/equipment', equipment()!.id]" class="eq-card-link">View</a>
+      </div>
+      }
+
+      <!-- Chat Window -->
+      <div class="chat-window" [class.ai-border]="aiEnabled()">
+
+        <!-- Messages -->
+        <div class="messages" #messagesArea>
+
+          <!-- Empty State -->
+          @if (messages().length === 0) {
+          <div class="empty-state">
+            <div class="empty-icon-box" [class.ai-float]="aiEnabled()">
+              <span>{{ aiEnabled() ? '🤖' : '💬' }}</span>
+            </div>
+            <h3>{{ aiEnabled() ? 'Enterprise Voice Assistant' : 'Chat with Owner' }}</h3>
+            <p>{{ aiEnabled() ? 'Tap the microphone to speak, or type your question below. I have full context about
+              this equipment.' : 'Send a message to start the conversation.' }}</p>
+            @if (speechSupported() && aiEnabled()) {
+            <div class="voice-cta">
+              <button class="voice-start-btn" (click)="startListening()">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                  stroke-linecap="round">
+                  <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                  <line x1="12" y1="19" x2="12" y2="23" />
+                </svg>
+                Start Voice Chat
+              </button>
+            </div>
+            }
+          </div>
+          }
+
+          <!-- Message Bubbles -->
+          @for (msg of messages(); track msg.id) {
+          <div class="msg-row" [class.msg-user]="msg.sender === 'user'" [class.msg-ai]="msg.sender === 'ai'"
+            [class.msg-system]="msg.sender === 'system'">
+
+            @if (msg.sender === 'system') {
+            <div class="system-msg">
+              <span>{{ msg.text }}</span>
+            </div>
+            } @else {
+            @if (msg.sender === 'ai') {
+            <div class="bubble-avatar" [class.avatar-ai-purple]="aiEnabled()">
+              {{ aiEnabled() ? '🤖' : ownerInitial() }}
+            </div>
+            }
+
+            <div class="bubble-col">
+              @if (msg.sender === 'ai') {
+              <span class="sender-label">
+                {{ aiEnabled() ? 'Krishi AI' : ownerName() }}
+                <span class="verified-tick" *ngIf="aiEnabled()">✦</span>
+                <span class="voice-tag" *ngIf="msg.isVoice">🎤 voice</span>
+              </span>
+              }
+
+              <div class="bubble" [class.bubble-user]="msg.sender === 'user'"
+                [class.bubble-ai]="msg.sender === 'ai' && aiEnabled()"
+                [class.bubble-owner]="msg.sender === 'ai' && !aiEnabled()">
+                <p>{{ msg.text }}</p>
+
+                <!-- TTS play button on AI messages -->
+                @if (msg.sender === 'ai' && ttsSupported()) {
+                <button class="tts-btn" (click)="speakMessage(msg)" [class.playing]="msg.isSpeaking"
+                  title="Play / Stop voice">
+                  @if (msg.isSpeaking) {
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                    <rect x="6" y="5" width="4" height="14" rx="1" />
+                    <rect x="14" y="5" width="4" height="14" rx="1" />
+                  </svg>
+                  } @else {
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                    <polygon points="5 3 19 12 5 21 5 3" />
+                  </svg>
+                  }
+                </button>
+                }
+              </div>
+
+              <div class="msg-meta">
+                <span class="msg-time">{{ formatTime(msg.timestamp) }}</span>
+                @if (msg.sender === 'user') {
+                <span class="msg-status">
+                  @if (msg.status === 'sending') { <span class="status-icon">○</span> }
+                  @else if (msg.status === 'sent') { <span class="status-icon">✓</span> }
+                  @else { <span class="status-icon read">✓✓</span> }
+                </span>
+                }
+                @if (msg.isVoice) {
+                <span class="voice-indicator">🎙️</span>
+                }
+              </div>
+            </div>
+
+            @if (msg.sender === 'user') {
+            <div class="bubble-avatar user-avatar">
+              {{ auth.user()?.fullName?.charAt(0)?.toUpperCase() || 'U' }}
+            </div>
+            }
+            }
+          </div>
+          }
+
+          <!-- Typing Indicator -->
+          @if (isTyping()) {
+          <div class="msg-row msg-ai">
+            <div class="bubble-avatar" [class.avatar-ai-purple]="aiEnabled()">
+              {{ aiEnabled() ? '🤖' : ownerInitial() }}
+            </div>
+            <div class="bubble-col">
+              <span class="sender-label typing-label">{{ aiEnabled() ? 'Krishi AI is thinking...' : ownerName() + ' is
+                typing...' }}</span>
+              <div class="bubble" [class.bubble-ai]="aiEnabled()" [class.bubble-owner]="!aiEnabled()">
+                <div class="typing-dots">
+                  <span></span><span></span><span></span>
+                </div>
+              </div>
+            </div>
+          </div>
+          }
+        </div>
+
+        <!-- Suggestions -->
+        @if (showSuggestions()) {
+        <div class="suggestions-bar">
+          <div class="sg-label">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path
+                d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
+            </svg>
+            Suggested
+          </div>
+          <div class="sg-chips">
+            @for (s of suggestions(); track s) {
+            <button class="sg-chip" (click)="sendSuggestion(s)">{{ s }}</button>
+            }
+          </div>
+        </div>
+        }
+
+        <!-- Input Area -->
+        <div class="input-area">
+          <div class="input-wrap" [class.focused]="isInputFocused">
+            <input type="text" [(ngModel)]="messageText"
+              [placeholder]="aiEnabled() ? 'Ask the AI anything about this equipment...' : 'Type a message...'"
+              (keydown.enter)="sendMessage()" (focus)="isInputFocused = true" (blur)="isInputFocused = false" />
+          </div>
+
+          <!-- Voice Button -->
+          @if (speechSupported()) {
+          <button class="mic-btn" [class.listening]="isListening()"
+            (click)="isListening() ? stopListening() : startListening()" title="Voice input">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              <line x1="12" y1="19" x2="12" y2="23" />
+            </svg>
+          </button>
+          }
+
+          <!-- Send Button -->
+          <button class="send-btn" (click)="sendMessage()" [disabled]="!messageText.trim()"
+            [class.ready]="messageText.trim().length > 0">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round">
+              <line x1="22" y1="2" x2="11" y2="13" />
+              <polygon points="22 2 15 22 11 13 2 9 22 2" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
