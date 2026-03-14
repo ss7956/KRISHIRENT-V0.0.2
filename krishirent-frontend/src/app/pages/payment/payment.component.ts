@@ -209,6 +209,70 @@ export class PaymentComponent implements OnInit {
 
     this.processing.set(true);
 
+    // Try Razorpay first
+    this.api.createRazorpayOrder(b.totalCost, b.id, this.auth.user()!.id).subscribe((orderData: any) => {
+      if (!orderData || orderData.__apiError || orderData.error) {
+        // Fallback to simulation
+        this.simulatedPayment(b);
+        return;
+      }
+
+      const options: any = {
+        key: orderData.keyId,
+        amount: orderData.amount,
+        currency: orderData.currency,
+        name: 'KrishiRent',
+        description: 'Booking #' + b.id + ' - ' + b.equipmentName,
+        order_id: orderData.orderId,
+        prefill: {
+          name: this.auth.user()?.fullName || '',
+          email: this.auth.user()?.email || '',
+          contact: this.auth.user()?.phone || ''
+        },
+        theme: { color: '#10b981' },
+        handler: (response: any) => {
+          this.api.verifyRazorpayPayment({
+            razorpay_order_id: response.razorpay_order_id,
+            razorpay_payment_id: response.razorpay_payment_id,
+            razorpay_signature: response.razorpay_signature
+          }).subscribe((result: any) => {
+            if (result && result.verified) {
+              this.api.createPayment({
+                bookingId: b.id,
+                farmerId: this.auth.user()!.id,
+                amount: b.totalCost,
+                platformFee: b.platformFee,
+                paymentMethod: 'RAZORPAY'
+              }).subscribe(() => {
+                this.mock.updateBookingStatus(b.id, 'PAID');
+                this.processing.set(false);
+                this.paymentSuccess.set(true);
+                this.toast.show('Payment successful!', 'success');
+              });
+            } else {
+              this.processing.set(false);
+              this.toast.show('Payment verification failed', 'error');
+            }
+          });
+        },
+        modal: {
+          ondismiss: () => {
+            this.processing.set(false);
+            this.toast.show('Payment cancelled', 'info');
+          }
+        }
+      };
+
+      const rzp = new (window as any).Razorpay(options);
+      rzp.on('payment.failed', () => {
+        this.processing.set(false);
+        this.toast.show('Payment failed. Please try again.', 'error');
+      });
+      rzp.open();
+    });
+  }
+
+  private simulatedPayment(b: Booking) {
     const request = {
       bookingId: b.id,
       farmerId: this.auth.user()!.id,
@@ -218,23 +282,20 @@ export class PaymentComponent implements OnInit {
     };
 
     this.api.createPayment(request).subscribe(payment => {
-      // Local fallback: save a copy in Local MockData so the Farmer Dashboard gets it immediately
       const mockPayment: Partial<Payment> = {
         bookingId: request.bookingId,
         farmerId: request.farmerId,
         amount: request.amount,
         platformFee: request.platformFee,
         paymentMethod: request.paymentMethod,
-        transactionId: payment?.transactionId || `TXN${request.bookingId}${Date.now().toString().slice(-4)}`
+        transactionId: payment?.transactionId || 'TXN' + request.bookingId + Date.now().toString().slice(-4)
       };
-
       this.mock.addPayment(mockPayment);
       this.mock.updateBookingStatus(request.bookingId, 'PAID');
-
       setTimeout(() => {
         this.processing.set(false);
         this.paymentSuccess.set(true);
-        this.toast.show('Payment successful!', 'success');
+        this.toast.show('Payment processed in simulation mode', 'info');
       }, 1500);
     });
   }

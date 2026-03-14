@@ -2324,120 +2324,113 @@ export class EquipmentDetailComponent implements OnInit, OnDestroy {
     const bookingId = this.confirmedBookingId();
     if (!bookingId) return;
 
-    // Validate payment form
-    const m = this.selectedPaymentMethod();
-    if (m === 'UPI' && this.showUpiQr() && this.upiTimeLeft() <= 0) {
-      this.paymentFormError.set('QR code expired. Please generate a new one.');
-      return;
-    }
-    if (m === 'NET_BANKING') {
-      if (!this.selectedBank()) {
-        this.nbError.set('Please select a bank'); return;
-      }
-      const bId = this.selectedBank();
-      const det = this.nbDetail().trim();
-
-      if (bId === 'HDFC' || bId === 'ICICI') {
-        if (!/^\d{8,9}$/.test(det)) {
-          this.nbError.set('Customer ID must be 8 or 9 digits only.');
-          return;
-        }
-      } else if (bId === 'KOTAK' || bId === 'AXIS') {
-        if (!/^\d{9}$/.test(det)) {
-          this.nbError.set('CRN/Customer ID must be exactly 9 digits.');
-          return;
-        }
-      } else if (bId === 'SBI' || bId === 'BOB' || bId === 'PNB') {
-        if (!/^[a-zA-Z0-9]{6,20}$/.test(det)) {
-          this.nbError.set('User ID must be 6-20 alphanumeric characters.');
-          return;
-        }
-      } else {
-        if (det.length < 3) {
-          this.nbError.set(`Please enter a valid ${this.getNbFieldLabel()}`);
-          return;
-        }
-      }
-    }
-    if (!this.isPaymentFormValid()) {
-      if (m === 'CASH') {
-        const errorText = 'Please fill all required COD details correctly. First/Last name cannot be identical and Address Line 1 is mandatory.';
-        this.paymentFormError.set(errorText);
-        this.toast.show(errorText, 'error');
-      } else {
-        this.paymentFormError.set('Please fill all required fields correctly.');
-      }
-      return;
-    }
-
     this.paymentFormError.set('');
     this.paymentProcessing.set(true);
 
-    const executePayment = () => {
-      const paymentRequest: PaymentRequest = {
-        bookingId,
-        farmerId: this.auth.user()!.id,
-        amount: this.confirmedBookingTotalCost() || this.totalCost(),
-        platformFee: this.platformFee(),
-        paymentMethod: this.selectedPaymentMethod()
+    const totalAmount = this.confirmedBookingTotalCost() || this.totalCost();
+    const farmerId = this.auth.user()!.id;
+
+    // Try Razorpay first
+    this.api.createRazorpayOrder(totalAmount, bookingId, farmerId).subscribe((orderData: any) => {
+      if (!orderData || orderData.__apiError || orderData.error) {
+        // Razorpay backend unavailable — fall back to simulation
+        console.warn('Razorpay order creation failed, falling back to simulation mode');
+        this.fallbackSimulatedPayment(bookingId, totalAmount, farmerId);
+        return;
+      }
+
+      // Open Razorpay Checkout popup
+      const options: any = {
+        key: orderData.keyId,
+        amount: orderData.amount,
+        currency: orderData.currency,
+        name: 'KrishiRent',
+        description: 'Equipment Booking #' + bookingId,
+        order_id: orderData.orderId,
+        prefill: {
+          name: this.auth.user()?.fullName || '',
+          email: this.auth.user()?.email || '',
+          contact: this.auth.user()?.phone || ''
+        },
+        theme: { color: '#10b981' },
+        handler: (response: any) => {
+          // Payment successful — verify signature on backend
+          this.api.verifyRazorpayPayment({
+            razorpay_order_id: response.razorpay_order_id,
+            razorpay_payment_id: response.razorpay_payment_id,
+            razorpay_signature: response.razorpay_signature
+          }).subscribe((verifyResult: any) => {
+            if (verifyResult && verifyResult.verified) {
+              // Record payment in our system
+              const paymentRequest: PaymentRequest = {
+                bookingId,
+                farmerId,
+                amount: totalAmount,
+                platformFee: this.platformFee(),
+                paymentMethod: 'RAZORPAY'
+              };
+              this.api.createPayment(paymentRequest).subscribe(() => {
+                this.paymentProcessing.set(false);
+                this.clearUpiTimer();
+                this.notifyOwnerAndComplete(bookingId);
+              });
+            } else {
+              this.paymentProcessing.set(false);
+              this.paymentFormError.set('Payment verification failed. Please contact support.');
+              this.toast.show('Payment verification failed', 'error');
+            }
+          });
+        },
+        modal: {
+          ondismiss: () => {
+            this.paymentProcessing.set(false);
+            this.toast.show('Payment cancelled', 'info');
+          }
+        }
       };
 
-      this.api.createPayment(paymentRequest).subscribe((payment: any) => {
+      const rzp = new (window as any).Razorpay(options);
+      rzp.on('payment.failed', (response: any) => {
         this.paymentProcessing.set(false);
-        this.simulatingBankRedirect.set(false);
-        this.clearUpiTimer();
-        if (!payment || payment.__apiError) {
-          // If API fails (e.g. simulation mode), simulate successful payment locally
-          this.mockData.addPayment({
-            bookingId: paymentRequest.bookingId,
-            farmerId: paymentRequest.farmerId,
-            ownerId: this.equipment()!.ownerId,
-            amount: paymentRequest.amount,
-            platformFee: paymentRequest.platformFee,
-            ownerAmount: paymentRequest.amount - paymentRequest.platformFee,
-            paymentMethod: paymentRequest.paymentMethod,
-            status: 'SUCCESS'
-          });
-
-          this.toast.show('Payment processed in Simulation Mode', 'info');
-
-          this.notif.createNotification({
-            userId: this.equipment()!.ownerId,
-            type: 'SYSTEM',
-            title: '🔔 New Booking Request',
-            message: `${this.auth.user()!.fullName} wants to book "${this.equipment()!.name}" from ${this.formatDateTime(this.startDateTime())} to ${this.formatDateTime(this.endDateTime())}. Please review and confirm or reject.`,
-            actionUrl: `/owner`,
-            actionQueryParams: { tab: 'bookings' }
-          });
-          this.stats.incrementRental();
-          this.currentStep.set(4);
-          return;
-        }
-
-        // Notify the owner
-        this.notif.createNotification({
-          userId: this.equipment()!.ownerId,
-          type: 'SYSTEM',
-          title: '🔔 New Booking Request',
-          message: `${this.auth.user()!.fullName} wants to book "${this.equipment()!.name}" from ${this.formatDateTime(this.startDateTime())} to ${this.formatDateTime(this.endDateTime())}. Please review and confirm or reject.`,
-          actionUrl: `/owner`,
-          actionQueryParams: { tab: 'bookings' }
-        });
-
-        // Successfully paid/confirmed — increment the global rentals metric!
-        this.stats.incrementRental();
-
-        this.currentStep.set(4);
-        this.toast.show('Payment successful! Booking request sent to owner for approval.', 'success');
+        this.paymentFormError.set('Payment failed: ' + (response.error?.description || 'Unknown error'));
+        this.toast.show('Payment failed. Please try again.', 'error');
       });
-    };
+      rzp.open();
+    });
+  }
 
-    if (m === 'NET_BANKING') {
-      this.simulatingBankRedirect.set(true);
-      setTimeout(executePayment, 2500);
-    } else {
-      setTimeout(executePayment, 1500);
-    }
+  private notifyOwnerAndComplete(bookingId: number): void {
+    this.notif.createNotification({
+      userId: this.equipment()!.ownerId,
+      type: 'SYSTEM',
+      title: '\uD83D\uDD14 New Booking Request',
+      message: this.auth.user()!.fullName + ' wants to book "' + this.equipment()!.name + '" from ' + this.formatDateTime(this.startDateTime()) + ' to ' + this.formatDateTime(this.endDateTime()) + '. Please review and confirm or reject.',
+      actionUrl: '/owner',
+      actionQueryParams: { tab: 'bookings' }
+    });
+    this.stats.incrementRental();
+    this.currentStep.set(4);
+    this.toast.show('Payment successful! Booking request sent to owner.', 'success');
+  }
+
+  private fallbackSimulatedPayment(bookingId: number, totalAmount: number, farmerId: number): void {
+    setTimeout(() => {
+      this.mockData.addPayment({
+        bookingId,
+        farmerId,
+        ownerId: this.equipment()!.ownerId,
+        amount: totalAmount,
+        platformFee: this.platformFee(),
+        ownerAmount: totalAmount - this.platformFee(),
+        paymentMethod: this.selectedPaymentMethod(),
+        status: 'SUCCESS'
+      });
+      this.paymentProcessing.set(false);
+      this.simulatingBankRedirect.set(false);
+      this.clearUpiTimer();
+      this.toast.show('Payment processed in Simulation Mode', 'info');
+      this.notifyOwnerAndComplete(bookingId);
+    }, 1500);
   }
 
   getPaymentMethodName(id: string): string {

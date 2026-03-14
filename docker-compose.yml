@@ -1,0 +1,164 @@
+# ============================================================
+# KrishiRent Platform — Docker Compose
+# ============================================================
+# Usage:
+#   docker-compose up --build        (first time / after code changes)
+#   docker-compose up -d             (detached / background mode)
+#   docker-compose down              (stop all services)
+#   docker-compose down -v           (stop + remove volumes/data)
+#   docker-compose logs -f <service> (stream logs for a service)
+# ============================================================
+
+services:
+
+  # ----------------------------------------------------------
+  # 1. Eureka Discovery Server (must start first)
+  # ----------------------------------------------------------
+  discovery-server:
+    build:
+      context: .
+      dockerfile: discovery-server/Dockerfile
+    container_name: krishirent-discovery
+    ports:
+      - "8761:8761"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8761/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - krishirent-network
+
+  # ----------------------------------------------------------
+  # 2. API Gateway
+  # ----------------------------------------------------------
+  api-gateway:
+    build:
+      context: .
+      dockerfile: api-gateway/Dockerfile
+    container_name: krishirent-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+    depends_on:
+      discovery-server:
+        condition: service_healthy
+    networks:
+      - krishirent-network
+
+  # ----------------------------------------------------------
+  # 3. User Service
+  # ----------------------------------------------------------
+  user-service:
+    build:
+      context: .
+      dockerfile: user-service/Dockerfile
+    container_name: krishirent-user
+    ports:
+      - "8083:8083"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+    volumes:
+      - user-data:/app/data
+    depends_on:
+      discovery-server:
+        condition: service_healthy
+    networks:
+      - krishirent-network
+
+  # ----------------------------------------------------------
+  # 4. Equipment Service
+  # ----------------------------------------------------------
+  equipment-service:
+    build:
+      context: .
+      dockerfile: equipment-service/Dockerfile
+    container_name: krishirent-equipment
+    ports:
+      - "8081:8081"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+    volumes:
+      - equipment-data:/app/data
+    depends_on:
+      discovery-server:
+        condition: service_healthy
+    networks:
+      - krishirent-network
+
+  # ----------------------------------------------------------
+  # 5. Booking Service
+  # ----------------------------------------------------------
+  booking-service:
+    build:
+      context: .
+      dockerfile: booking-service/Dockerfile
+    container_name: krishirent-booking
+    ports:
+      - "8082:8082"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+    volumes:
+      - booking-data:/app/data
+    depends_on:
+      discovery-server:
+        condition: service_healthy
+    networks:
+      - krishirent-network
+
+  # ----------------------------------------------------------
+  # 6. Payment Service
+  # ----------------------------------------------------------
+  payment-service:
+    build:
+      context: .
+      dockerfile: payment-service/Dockerfile
+    container_name: krishirent-payment
+    ports:
+      - "8084:8084"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - RAZORPAY_KEY_ID=rzp_test_SMT4RMIgPs2v6H
+      - RAZORPAY_KEY_SECRET=NsYmHwpVlihujmFurruW0b4V
+    volumes:
+      - payment-data:/app/data
+    depends_on:
+      discovery-server:
+        condition: service_healthy
+    networks:
+      - krishirent-network
+
+  # ----------------------------------------------------------
+  # 7. Frontend (Angular + Nginx)
+  # ----------------------------------------------------------
+  frontend:
+    build:
+      context: .
+      dockerfile: krishirent-frontend/Dockerfile
+    container_name: krishirent-frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - api-gateway
+    networks:
+      - krishirent-network
+
+# ============================================================
+# Volumes — Persist H2 database files across container restarts
+# ============================================================
+volumes:
+  user-data:
+  equipment-data:
+  booking-data:
+  payment-data:
+
+# ============================================================
+# Network — All services communicate on the same bridge network
+# ============================================================
+networks:
+  krishirent-network:
+    driver: bridge

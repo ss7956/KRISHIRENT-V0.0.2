@@ -326,4 +326,21 @@ export class ApiService {
       catchError(this.handleError<Payment[]>([]))
     );
   }
+
+  // Razorpay
+  createRazorpayOrder(amount: number, bookingId: number, farmerId: number): Observable<any> {
+    return this.http.post<any>(`${this.apiUrl}/payments/razorpay/create-order`, {
+      amount, bookingId, farmerId
+    }).pipe(
+      tap(() => this.serverOffline.set(false)),
+      catchError(this.handleError<any>(null))
+    );
+  }
+
+  verifyRazorpayPayment(data: { razorpay_order_id: string, razorpay_payment_id: string, razorpay_signature: string }): Observable<any> {
+    return this.http.post<any>(`${this.apiUrl}/payments/razorpay/verify`, data).pipe(
+      tap(() => this.serverOffline.set(false)),
+      catchError(this.handleError<any>(null))
+    );
+  }
 }
